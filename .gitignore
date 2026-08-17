@@ -1,0 +1,4 @@
+.env
+favorite_city.json
+history.json
+__pycache__/
