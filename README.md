@@ -20,7 +20,7 @@ Console weather program written in Python
 - JSON
 - python dotenv
 - Requests module
-- Datetime module
+- datetime
 
 ## How to run
 
