@@ -21,6 +21,7 @@ Console weather program written in Python
 - python dotenv
 - Requests module
 - datetime
+- SQLite datebase
 
 ## How to run
 

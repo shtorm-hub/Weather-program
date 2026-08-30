@@ -3,6 +3,8 @@ from datetime import datetime
 import json
 import os
 from dotenv import load_dotenv
+import sqlite3
+from database import create_database
 
 load_dotenv()
 
@@ -13,111 +15,143 @@ if not API_KEY:
     print("Ошибка: API-ключ не найден")
     exit()
 
-
-def load_json(filename):
-    try:
-        with open(filename, "r", encoding = "utf-8") as file:
-            return json.load(file)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
-
-
-def save_json(filename, data):
-
-    with open(filename, "w", encoding = "utf-8") as file:
-        json.dump(data, file, indent = 2, ensure_ascii = False)
+create_database()
 
 
 def print_history(histories):
 
     for count, history in enumerate(histories, start = 1):
 
-        print(f"{count}.  {history['city']}")
-        print(f"        {history['temperature']}°C")
-        print(f"        {history['description']}")
-        print(f"        {history['datetime']}\n")
+        print(f"{count}.       {history['city']}")
+        print(f"Температура:   {history['temperature']}°C")
+        print(f"Описание:      {history['description']}")
+        print(f"Время:         {history['datetime']}\n")
 
 
 def add_history(info):
 
-    histories = load_json("history.json")
+    connection = sqlite3.connect("weather.db")
+    cursor = connection.cursor()
 
-    history = {
-        "city": info["name"],
-        "temperature": info["main"]["temp"],
-        "description": info["weather"][0]["description"],
-        "datetime": datetime.now().strftime("%d/%m/%Y %H:%M:%S")
-    }
+    cursor.execute('''
+        INSERT INTO history (city, temperature, description, datetime)
+        VALUES (?, ?, ?, ?)
+    ''', (
+        info["name"],
+        info["main"]["temp"],
+        info["weather"][0]["description"],
+        datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+    ))
 
-    histories.append(history)
-
-    save_json("history.json", histories)
+    connection.commit()
+    connection.close()
 
 
 def show_history():
 
-    histories = load_json("history.json")
+    connection = sqlite3.connect("weather.db")
+    connection.row_factory = sqlite3.Row
+
+    cursor = connection.cursor()
+
+    cursor.execute('''
+        SELECT * FROM history
+    ''')
+
+    histories = cursor.fetchall()
 
     if not histories:
-        print("История пустая")
+        print("Список запросов нету!")
+        connection.close()
         return
 
     print_history(histories)
 
+    connection.close()
+
 
 def delete_history():
 
-    histories = load_json("history.json")
-
-    if not histories:
-        print("История пуста")
-        return
-
-    print_history(histories)        #this is function
-
+    connection = sqlite3.connect("weather.db")
+    cursor = connection.cursor()
     try:
-        history_index = int(input("Введите номер историй которую хотите удалить: "))
 
-        if not is_valid_index(histories, history_index):
+        cursor.execute('''
+            SELECT id, city FROM history
+        ''')
+
+        histories = cursor.fetchall()
+
+        if not histories:
+            print("Запросов еще нету!\n")
             return
 
-        exactly = input("Вы точно хотите удалить запрос? (y/n): ").lower()
+        for number, history in enumerate(histories, start = 1):
+
+            print(f"{number}.  {history[1]}")
+
+        choiche = int(input("Введите номер записи для удаление: "))
+
+        if not is_valid_index(histories, choiche):
+            return
+
+        exactly = input("Вы точно хотите удалить этот город?  (y/n):")
 
         if is_confirmed(exactly):
 
-            delete = histories.pop(history_index - 1)
-            print(f"Запрос {delete['city']} был удален!")
-            save_json("history.json", histories)
+            selected = histories[choiche - 1]
+
+            real_id = selected[0]
+
+
+            cursor.execute('''
+                DELETE FROM history WHERE id = ?
+            ''', (real_id,))
+
+            connection.commit()
+            print(f"Город {selected[1]} был удален!\n")
 
         else:
             print("Операция отменено!")
             return
 
     except ValueError:
-        print("Нужен номер историй будь по внимательнее!")
-        return
+        print("Нужен номер города!!")
+
+    finally:
+        connection.close()
 
 
 def clear_history():
 
-    histories = load_json("history.json")
+    connection = sqlite3.connect("weather.db")
+    cursor = connection.cursor()
+
+    cursor.execute('''
+        SELECT id, city FROM history
+    ''')
+
+    histories = cursor.fetchall()
 
     if not histories:
-        print("ИСтория и так то пусть!!")
+        print("Историй еще нету!\n")
         return
 
-    exactly = input("Вы точно хотите очистить историю запросов? (y/n): ").lower()
+    choiche = input("Вы точно хотите очистить историю? (y/n): ")
 
-    if exactly in ["y", "yes", "д", "да"]:
+    if is_confirmed(choiche):
+        cursor.execute('''
+            DELETE FROM history
+        ''')
 
-        histories.clear()
-        print("История запросов очисщено!")
-        save_json("history.json", histories)
-        return 
+        connection.commit()
+        print("Истороя очисщена!\n")
 
     else:
-        print("Операция отменено!")
-        return
+        print("Операция отменено!\n")
+
+    connection.close()
+    return
 
 
 def get_weather(city):
@@ -271,8 +305,6 @@ def many_cities():
 
 def add_favorite():
 
-    favorits = load_json("favorite_city.json")
-
     name_city = input("Введите избранный город: ").strip()
 
     if not is_valid_city(name_city):               #this is function
@@ -283,49 +315,69 @@ def add_favorite():
     if info is None:
         return
 
-    for city in favorits:
-        if city["city"].lower() == name_city.lower():
-            print("Этот город уже добавлен в избранные")
+    connection = sqlite3.connect("weather.db")
+    cursor = connection.cursor()
+    try:
+        cursor.execute('''
+            SELECT id FROM favorites WHERE city = ? COLLATE NOCASE
+        ''', (info["name"],))
+
+        if cursor.fetchone():
+            print("Город уже добавлен в избранные!")
             return
 
-    favorite = {
-        "city": name_city
-    }
+        cursor.execute('''
+            INSERT INTO favorites (city)
+            VALUES (?)
+        ''', (info["name"],))
 
-    favorits.append(favorite)
+        connection.commit()
+        print("Город добавлен в избранные!")
 
-    save_json("favorite_city.json", favorits)
-    print("Город добавлен в избранные!")
+    except sqlite3.IntegrityError:
+        print("Этот город уже добавлен в избранные!")
 
+    finally:
+        connection.close()
 
 def show_favorite():
 
-    favorits = load_json("favorite_city.json")
+    connection = sqlite3.connect("weather.db")
+    cursor = connection.cursor()
 
-    if not favorits:
-        print("Список избранных городов отсутсвует")
+    cursor.execute('''
+        SELECT * FROM favorites
+    ''')
+
+    favorite_city = cursor.fetchall()
+
+    if not favorite_city:
+        print("Избранных городов нет!\n")
+        connection.close()
         return
 
-    for count, city in enumerate(favorits, start = 1):
+    for number, favorite in enumerate(favorite_city, start = 1):
+        print(f"{number}.   {favorite[1]}")
 
-        print(f"{count}.  {city['city']}\n")
-
+    connection.close()
 
 def delete_favorite():
 
-    cities = load_json("favorite_city.json")
+    connection = sqlite3.connect("weather.db")
+    cursor = connection.cursor()
 
-    if not cities:
-        print("Список избранных городов отсутсвует!")
-        return
+    cursor.execute('''
+        SELECT id, city FROM favorites
+    ''')
+
+    cities = cursor.fetchall()
+
+    for number, city in enumerate(cities, start = 1):
+        print(f"{number}.  {city[1]}")
     
-
-    for count, city in enumerate(cities, start = 1):
-
-        print(f"{count}. {city['city']}\n")
     try:
-        delete_index = int(input("Выберите номер города для удаления: "))
 
+        delete_index = int(input("Выберите номер города для удаления: "))
 
         if not is_valid_index(cities, delete_index):
             return
@@ -334,9 +386,15 @@ def delete_favorite():
 
         if is_confirmed(exactly):
 
-            del_city = cities.pop(delete_index - 1)
-            print(f"Город {del_city['city']} был удалён успешно!")
-            save_json("favorite_city.json", cities)
+            selected = cities[delete_index - 1]
+            real_id = selected[0]
+
+            cursor.execute('''
+                DELETE FROM favorites WHERE id = ?
+            ''', (real_id,))
+
+            connection.commit()
+            print(f"Город {selected[1]} был удален из избранных!\n")
 
         else:
             print("Операция отменено!")
@@ -345,17 +403,28 @@ def delete_favorite():
     except ValueError:
         print("Нужен номер города!")
 
+    finally:
+        connection.close()
+
 
 def get_favorite_weather():
 
-    cities = load_json("favorite_city.json")
+    connection = sqlite3.connect("weather.db")
+    cursor = connection.cursor()
+
+    cursor.execute('''
+        SELECT id, city FROM favorites
+    ''')
+
+    cities = cursor.fetchall()
 
     if not cities:
         print("Списко избранных городов пуст!")
+        connection.close()
         return
 
     for num, city in enumerate(cities, start = 1):
-        print(f"{num}. {city['city']}\n")
+        print(f"{num}. {city[1]}\n")
 
     try:
         favorite_city = int(input("Введите номер города для получения прогноза: "))
@@ -363,7 +432,7 @@ def get_favorite_weather():
         if not is_valid_index(cities, favorite_city):
             return
 
-        info = get_weather_result(cities[favorite_city - 1]['city'])
+        info = get_weather_result(cities[favorite_city - 1][1])
 
         if info is None:
             return
@@ -371,7 +440,7 @@ def get_favorite_weather():
         print_weather(info)
         add_history(info)
 
-        last_city = cities[favorite_city - 1]["city"]
+        last_city = cities[favorite_city - 1][1]
 
         while True:
 
@@ -396,6 +465,9 @@ def get_favorite_weather():
 
     except ValueError:
         print("Нужен номер города!")
+
+    finally:
+        connection.close()
 
 menu = {
     1: one_city,
